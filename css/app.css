@@ -386,6 +386,13 @@ svg { display: block; }
 .acc-tile { display: flex; flex-direction: column; gap: 2px; font-size: 12px; min-width: 0; }
 .acc-tile b { font-size: 17px; font-weight: 700; letter-spacing: -0.02em; color: var(--text); white-space: nowrap; }
 .acc-tile b.neg-red { color: var(--red); }
+.acc-grid--3 { grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.acc-grid--3 .acc-tile b { font-size: 16px; }
+.acc-tile--empty b { font-size: 13px !important; font-weight: 500; }
+.dash--accounts { padding: 4px 0 8px; }
+.card__counter { margin: 4px 0 10px; }
+.card__counter .field__label { margin-bottom: 6px; }
+.card__hint b { color: var(--text); font-weight: 600; }
 
 /* ---------- Vyhľadávanie: rozpoznaný filter ---------- */
 .query-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 2px 0; }

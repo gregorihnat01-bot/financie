@@ -6,7 +6,7 @@
  * CSV:   UTF-8 s BOM, oddeľovač ";" a desatinná čiarka → slovenský Excel ho otvorí správne.
  */
 
-import { store, CATEGORIES, CAT, KIND_LABEL, todayISO } from './store.js';
+import { store, CATEGORIES, CAT, KIND_LABEL, WALLETS, todayISO } from './store.js';
 
 const XLSX_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
 const DAYS = ['nedeľa', 'pondelok', 'utorok', 'streda', 'štvrtok', 'piatok', 'sobota'];
@@ -94,6 +94,9 @@ export function collect(range, { includePending = true } = {}) {
       income: t.amount > 0 ? t.amount : 0,
       status: t.status === 'approved' ? 'Schválené' : 'Čaká',
       oneOff: t.oneOff ? 'Áno' : '',
+      wallet: t.category === 'transfer' && WALLETS[t.counterAccount]
+        ? (t.amount < 0 ? `${WALLETS[t.account].label} → ${WALLETS[t.counterAccount].label}` : `${WALLETS[t.counterAccount].label} → ${WALLETS[t.account].label}`)
+        : (WALLETS[t.account] || WALLETS.main).label,
       note: t.note || '',
       source: SOURCE[t.source] || t.source,
     };
@@ -139,7 +142,7 @@ export function collect(range, { includePending = true } = {}) {
  * ========================================================================= */
 
 // Hlavné stĺpce na začiatku (Dátum, Obchodník, Kategória, Typ, Suma, Poznámka), doplnkové za nimi
-const HEAD = ['Dátum', 'Obchodník', 'Kategória', 'Typ', 'Suma (€)', 'Poznámka', 'Skupina', 'Výdavok (€)', 'Príjem (€)', 'Stav', 'Jednorazový', 'Deň', 'Zdroj'];
+const HEAD = ['Dátum', 'Obchodník', 'Kategória', 'Typ', 'Suma (€)', 'Poznámka', 'Peňaženka', 'Skupina', 'Výdavok (€)', 'Príjem (€)', 'Stav', 'Jednorazový', 'Deň', 'Zdroj'];
 
 const csvNum = n => (n === 0 ? '0' : n.toFixed(2).replace('.', ','));
 function csvCell(v) {
@@ -151,7 +154,7 @@ function csvCell(v) {
 export function buildCsv(data) {
   const lines = [HEAD.join(';')];
   for (const r of data.rows) {
-    lines.push([skDate(r.date), r.merchant, r.category, r.type, csvNum(r.amount), r.note, r.group, csvNum(r.expense), csvNum(r.income), r.status, r.oneOff, r.day, r.source].map(csvCell).join(';'));
+    lines.push([skDate(r.date), r.merchant, r.category, r.type, csvNum(r.amount), r.note, r.wallet, r.group, csvNum(r.expense), csvNum(r.income), r.status, r.oneOff, r.day, r.source].map(csvCell).join(';'));
   }
   return new Blob(['﻿' + lines.join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
 }
@@ -195,22 +198,22 @@ export async function buildXlsx(data) {
   const { rows, summary, range } = data;
 
   /* Hárok 1: Transakcie */
-  const aoa = [HEAD, ...rows.map(r => [parseISO(r.date), r.merchant, r.category, r.type, r.amount, r.note, r.group, r.expense || null, r.income || null, r.status, r.oneOff, r.day, r.source])];
+  const aoa = [HEAD, ...rows.map(r => [parseISO(r.date), r.merchant, r.category, r.type, r.amount, r.note, r.wallet, r.group, r.expense || null, r.income || null, r.status, r.oneOff, r.day, r.source])];
   const last = aoa.length;
   aoa.push([], ['Spolu']);
   const ws = XLSX.utils.aoa_to_sheet(aoa, { cellDates: true });
   const sum = key => rows.reduce((t, r) => t + r[key], 0);
   putSum(ws, XLSX, last + 1, 4, 2, last, sum('amount'));
-  putSum(ws, XLSX, last + 1, 7, 2, last, sum('expense'));
-  putSum(ws, XLSX, last + 1, 8, 2, last, sum('income'));
+  putSum(ws, XLSX, last + 1, 8, 2, last, sum('expense'));
+  putSum(ws, XLSX, last + 1, 9, 2, last, sum('income'));
   ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: last + 1, c: HEAD.length - 1 } });
   for (let r = 1; r < last; r++) {
     const c = ws[XLSX.utils.encode_cell({ r, c: 0 })];
     if (c) c.z = 'd. m. yyyy';
   }
-  for (const col of [4, 7, 8]) setFormat(ws, XLSX, col, EUR, 1, last - 1);
-  ws['!cols'] = [12, 30, 24, 11, 12, 30, 14, 12, 12, 11, 12, 10, 12].map(wch => ({ wch }));
-  ws['!autofilter'] = { ref: `A1:M${Math.max(1, last)}` };
+  for (const col of [4, 8, 9]) setFormat(ws, XLSX, col, EUR, 1, last - 1);
+  ws['!cols'] = [12, 30, 24, 11, 12, 30, 24, 14, 12, 12, 11, 12, 10, 12].map(wch => ({ wch }));
+  ws['!autofilter'] = { ref: `A1:N${Math.max(1, last)}` };
   XLSX.utils.book_append_sheet(wb, ws, 'Transakcie');
 
   /* Hárok 2: Súhrn */

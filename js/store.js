@@ -50,6 +50,14 @@ const KEYWORDS = [
 ];
 
 /* ---------- Pomocné funkcie ---------- */
+
+/** Výber z bankomatu → presun do hotovosti; vklad hotovosti → presun z hotovosti. Inak null. */
+const ATM_RE = /(vyber z bankomatu|vyber hotovosti|bankomat|\batm\b|vklad hotovosti)/;
+function cashCounter(tx) {
+  if ((tx.account || 'main') === 'cash') return null;
+  const hay = stripDiacritics(`${tx.merchant} ${tx.note}`).toLowerCase();
+  return ATM_RE.test(hay) ? 'cash' : null;
+}
 export function uid() {
   if (crypto?.randomUUID) return crypto.randomUUID();
   return 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
@@ -88,6 +96,13 @@ function emptyState() {
   return { version: SCHEMA_VERSION, transactions: [], rules: {}, settings: {} };
 }
 
+/* ---------- Peňaženky (kde peniaze fyzicky sú) ---------- */
+export const WALLETS = {
+  main:    { label: 'Hlavný účet', short: 'Účet',     icon: '🏦' },
+  savings: { label: 'Sporenie',    short: 'Sporenie', icon: '🐷' },
+  cash:    { label: 'Hotovosť',    short: 'Hotovosť', icon: '💵' },
+};
+
 function sanitizeTx(t) {
   if (!t || typeof t !== 'object') return null;
   const amount = round2(t.amount);
@@ -106,6 +121,13 @@ function sanitizeTx(t) {
     createdAt: Number(t.createdAt) || Date.now(),
     snoozedAt: Number(t.snoozedAt) || 0,
     oneOff: Boolean(t.oneOff), // ⭐ jednorazový výdavok (štítok nezávislý od kategórie)
+    // Peňaženka, z ktorej/do ktorej peniaze išli. Platby z banky sú vždy z hlavného účtu.
+    account: WALLETS[t.account] ? t.account : 'main',
+    // Len pri presune: druhá strana (napr. výber z bankomatu: účet → hotovosť). null = mimo mojich peňaženiek.
+    // 'none' = používateľ výslovne zvolil „mimo mojich peňaženiek“ (napr. platba inému človeku)
+    counterAccount: category !== 'transfer' ? null
+      : t.counterAccount === 'none' ? 'none'
+      : WALLETS[t.counterAccount] && t.counterAccount !== (WALLETS[t.account] ? t.account : 'main') ? t.counterAccount : null,
   };
 }
 
@@ -189,12 +211,16 @@ export const store = {
 
   /** Návrh kategórie: 1) naučené pravidlo, 2) kľúčové slová, 3) znamienko sumy. */
   suggest(tx) {
+    const withCounter = s => (s.category === 'transfer' ? { ...s, counterAccount: tx.counterAccount ?? cashCounter(tx) } : s);
+    // Používateľ už kategóriu zvolil (platba ešte čaká na potvrdenie)
+    if (tx.status === 'pending' && CAT[tx.category]) return withCounter({ category: tx.category, source: 'chosen' });
+    if (cashCounter(tx)) return withCounter({ category: 'transfer', source: 'keyword' });
     const key = merchantKey(tx.merchant);
-    if (state.rules[key]) return { category: state.rules[key], source: 'rule' };
+    if (state.rules[key]) return withCounter({ category: state.rules[key], source: 'rule' });
     const hay = ' ' + stripDiacritics(`${tx.merchant} ${tx.note}`).toLowerCase() + ' ';
     for (const [cat, words] of KEYWORDS) {
       if (cat === 'income' && tx.amount < 0) continue;
-      if (words.some(w => hay.includes(w))) return { category: cat, source: 'keyword' };
+      if (words.some(w => hay.includes(w))) return withCounter({ category: cat, source: 'keyword' });
     }
     if (tx.amount > 0) return { category: 'income', source: 'guess' };
     return { category: 'groceries', source: 'guess' };
@@ -239,15 +265,35 @@ export const store = {
    *  3. uloží do LocalStorage
    *  4. okamžite prekreslí UI (položka zmizne z inboxu)
    */
-  approve(id, category, { learn = true } = {}) {
+  approve(id, category, { learn = true, counterAccount } = {}) {
     if (!CAT[category]) return false;
     const t = state.transactions.find(x => x.id === id);
     if (!t) return false;
     t.category = category;
     t.status = 'approved';
     t.snoozedAt = 0;
+    if (category === 'transfer') {
+      const c = counterAccount !== undefined ? counterAccount : t.counterAccount;
+      t.counterAccount = (WALLETS[c] && c !== t.account) || c === 'none' ? c : null;
+    } else {
+      t.counterAccount = null;
+    }
     if (learn) state.rules[merchantKey(t.merchant)] = category;
     commit('approve');
+    return true;
+  },
+
+  /**
+   * Krok 1 zo 2: zvolí kategóriu (príp. cieľ presunu) čakajúcej platby BEZ schválenia.
+   * Platba ostáva v inboxe, kým používateľ nepotvrdí tlačidlom „Schváliť“.
+   */
+  choose(id, patch) {
+    const t = state.transactions.find(x => x.id === id);
+    if (!t || t.status !== 'pending') return false;
+    const next = sanitizeTx({ ...t, ...patch, status: 'pending' });
+    if (!next) return false;
+    Object.assign(t, next);
+    commit('choose');
     return true;
   },
 
@@ -453,36 +499,54 @@ export function monthInsights(month = todayISO().slice(0, 7)) {
 export const ACCOUNT_KINDS = {
   main: { label: 'Bežný účet', icon: '🏦' },
   savings: { label: 'Úspory', icon: '🐷' },
+  cash: { label: 'Hotovosť', icon: '💵' },
   invest: { label: 'Investície', icon: '📈' },
   loan: { label: 'Úver', icon: '💳' },
 };
 
+const isoDay = ms => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+/** Platba patrí za okamih zadania zostatku (neskorší deň, alebo v ten istý deň pridaná až po zadaní). */
+const afterSnapshot = (t, at) => { const day0 = isoDay(at); return t.date > day0 || (t.date === day0 && t.createdAt > at); };
+
+/**
+ * Zostatky peňaženiek: posledný zadaný stav + pohyby po ňom.
+ *  - platba v peňaženke W: + amount (výdavok je záporný)
+ *  - presun s druhou stranou W: − amount (výber z účtu −200 → hotovosť +200)
+ * Započítavajú sa aj čakajúce platby — peniaze sa už pohli, chýba len kategória.
+ * @param {string[]|null} onlyIds  ktoré zadané zostatky brať do úvahy (napr. main, sec, sav, cash)
+ */
 export function accountsSummary(onlyIds = null) {
   const accounts = (Array.isArray(state.settings.accounts) ? state.settings.accounts : [])
     .filter(a => a && ACCOUNT_KINDS[a.kind] && (!onlyIds || onlyIds.includes(a.id)));
   if (!accounts.length) return null;
-  const sum = kind => round2(accounts.filter(a => a.kind === kind).reduce((s, a) => s + (Number(a.balance) || 0), 0));
-  const main = accounts.find(a => a.kind === 'main');
-  let mainNow = null;
-  let mainDelta = 0;
-  if (main) {
-    const at = Number(main.at) || 0;
-    const d = new Date(at);
-    const day0 = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+  const wallets = {};
+  for (const w of Object.keys(WALLETS)) {
+    const entries = accounts.filter(a => a.kind === w);
+    if (!entries.length) continue;
+    const at = Math.max(...entries.map(a => Number(a.at) || 0));
+    const base = round2(entries.reduce((s, a) => s + (Number(a.balance) || 0), 0));
+    let delta = 0;
     for (const t of state.transactions) {
-      // platby po zadaní zostatku (neskorší deň, alebo v ten istý deň pridané až po zadaní)
-      if (t.date > day0 || (t.date === day0 && t.createdAt > at)) mainDelta += t.amount;
+      if (!afterSnapshot(t, at)) continue;
+      if (t.account === w) delta += t.amount;
+      if (t.counterAccount === w) delta -= t.amount;
     }
-    mainNow = round2((Number(main.balance) || 0) + mainDelta);
+    wallets[w] = { ...WALLETS[w], id: w, base, at, delta: round2(delta), balance: round2(base + delta), entries };
   }
-  const otherMain = round2(accounts.filter(a => a.kind === 'main' && a !== main).reduce((s, a) => s + (Number(a.balance) || 0), 0));
-  const savings = sum('savings');
-  const invest = sum('invest');
-  const loan = sum('loan'); // záporné číslo
-  const liquid = round2((mainNow ?? 0) + otherMain + savings);
+  const total = round2(Object.values(wallets).reduce((s, w) => s + w.balance, 0));
   return {
-    accounts, main, mainNow, mainDelta: round2(mainDelta), savings, invest, loan, liquid,
-    net: round2(liquid + invest + loan),
+    accounts, wallets, total,
+    // spätná kompatibilita
+    main: accounts.find(a => a.kind === 'main') || null,
+    mainNow: wallets.main?.balance ?? null,
+    mainDelta: wallets.main?.delta ?? 0,
+    savings: wallets.savings?.balance ?? 0,
+    liquid: total,
     updatedAt: Math.max(...accounts.map(a => Number(a.at) || 0)),
   };
 }

@@ -412,11 +412,16 @@ function parseNotification(src, lines, opts) {
     purpose && !/^miesto pre pozn/i.test(norm(purpose)) ? purpose : '',
   ].filter(Boolean).join(' · ') || (subjectIsGeneric ? '' : opts.subject?.slice(0, 120) || '');
 
+  // Výber z bankomatu / vklad hotovosti → appka navrhne presun medzi účtom a hotovosťou
+  const cashMove = /v[ýy]ber\s+(z\s+bankomatu|hotovosti)|bankomat|\bATM\b/i.test(src) ? 'Výber z bankomatu'
+    : /vklad\s+hotovosti/i.test(src) ? 'Vklad hotovosti' : '';
+  const finalNote = [cashMove, note].filter(Boolean).join(' · ');
+
   return {
     date,
     amount,
     merchant: merchant || 'Neznáma platba',
-    note: note.slice(0, 120),
+    note: finalNote.slice(0, 120),
     source: opts.source || 'text',
   };
 }

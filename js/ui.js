@@ -5,7 +5,7 @@
  * UI nikdy nedrží vlastnú kópiu transakcií, preto nemôže "zostať visieť" stará položka v inboxe.
  */
 
-import { store, CATEGORIES, CAT, monthStats, monthInsights, accountsSummary, ACCOUNT_KINDS, shiftMonth, merchantKey, todayISO } from './store.js';
+import { store, CATEGORIES, CAT, WALLETS, monthStats, monthInsights, accountsSummary, ACCOUNT_KINDS, shiftMonth, merchantKey, todayISO } from './store.js';
 import { parseFile, parseText, extractTransactions } from './parser.js';
 import { periodRange, shiftPeriod, collect, buildCsv, buildXlsx, deliver, fileName } from './export.js';
 
@@ -55,7 +55,7 @@ const ui = {
   focusId: null,
 };
 
-const APP_VERSION = '20';
+const APP_VERSION = '21';
 
 const TITLES = { inbox: 'Schváliť', overview: 'Prehľad', tx: 'Transakcie' };
 
@@ -256,76 +256,148 @@ function dashboardHTML() {
       <div class="glass fact"><span class="fact__icon" aria-hidden="true">${icon}</span><span class="fact__value num">${esc(value)}</span><span class="fact__label">${esc(label)}</span></div>`).join('')}</div>` : ''}`;
 }
 
-/* ---------- Účty a čistý majetok ---------- */
+/* ---------- Stav účtov: hlavný účet, sporenie, hotovosť ---------- */
 function accountsHTML() {
   const a = accountsSummary(ACCOUNT_IDS);
   if (!a) {
     return `
       <button class="dash-budget dash-budget--empty" data-action="accounts">
-        <span>🏦 <b>Zadať zostatky účtov</b></span>
-        <span class="muted small">Uvidíš aktuálny stav hlavného účtu a sporenia</span>
+        <span>🏦 <b>Zadať zostatky</b></span>
+        <span class="muted small">Hlavný účet, sporenie a hotovosť — appka ich potom sama prepočítava</span>
       </button>`;
   }
+  const w = a.wallets;
   const days = Math.floor((Date.now() - a.updatedAt) / 86400000);
-  const tile = (label, value, cls = '') => `<span class="acc-tile"><span class="muted">${label}</span><b class="num ${cls}">${value}</b></span>`;
+  const tile = (wal, label) => wal
+    ? `<span class="acc-tile"><span class="muted">${wal.icon} ${label}${wal.delta ? ' ≈' : ''}</span><b class="num ${wal.balance < 0 ? 'neg-red' : ''}">${fmtShort(wal.balance)}</b></span>`
+    : `<span class="acc-tile acc-tile--empty"><span class="muted">${label}</span><b class="muted small">＋ zadať</b></span>`;
+  const moved = Object.values(w).filter(x => x.delta).map(x => `${x.icon} ${fmtSigned(x.delta)}`).join(' · ');
   return `
-    <button class="dash-budget dash-accounts" data-action="accounts" aria-label="Upraviť zostatky účtov">
-      <span class="acc-grid">
-        ${a.main ? tile(`${esc(a.main.name || 'Hlavný účet')}${a.mainDelta ? ' ≈' : ''}`, fmtShort(a.mainNow)) : ''}
-        ${a.accounts.some(x => x.kind === 'savings') ? tile('Sporenie', fmtShort(a.savings)) : ''}
+    <button class="dash-budget dash-accounts" data-action="accounts" aria-label="Upraviť zostatky účtov a hotovosti">
+      <span class="acc-grid acc-grid--3">
+        ${tile(w.main, 'Účet')}
+        ${tile(w.savings, 'Sporenie')}
+        ${tile(w.cash, 'Hotovosť')}
       </span>
-      ${a.main && a.savings ? `<span class="dash-budget__row small"><span class="muted">Spolu</span><b class="num">${fmt(a.liquid)}</b></span>` : ''}
-      <span class="dash-budget__hint">${days > 30 ? '⚠️ ' : ''}Zostatky zadané ${days === 0 ? 'dnes' : days === 1 ? 'včera' : `pred ${plural(days, 'dňom', 'dňami', 'dňami')}`}${a.mainDelta ? ` · bežný účet dopočítaný o ${fmtSigned(a.mainDelta)} z nových platieb` : ''}</span>
+      <span class="dash-budget__row small"><span class="muted">Spolu</span><b class="num">${fmt(a.total)}</b></span>
+      <span class="dash-budget__hint">${days > 30 ? '⚠️ ' : ''}Zadané ${days === 0 ? 'dnes' : days === 1 ? 'včera' : `pred ${plural(days, 'dňom', 'dňami', 'dňami')}`}${moved ? ` · odvtedy ${moved}` : ''}</span>
     </button>`;
 }
 
-// Zobrazujú sa len tieto účty (ostatné, ak boli zadané skôr, sa ignorujú)
+// Zadávané zostatky (sekundárny + sporiaci sa zobrazujú spolu ako Sporenie)
 const DEFAULT_ACCOUNTS = [
   { id: 'main', name: 'Hlavný účet', kind: 'main' },
   { id: 'sec', name: 'Sekundárny účet', kind: 'savings' },
   { id: 'sav', name: 'Sporiaci účet', kind: 'savings' },
+  { id: 'cash', name: 'Hotovosť', kind: 'cash' },
 ];
 const ACCOUNT_IDS = DEFAULT_ACCOUNTS.map(a => a.id);
+const parseMoney = v => { const r = String(v ?? '').replace(/\s|€/g, '').replace(',', '.').replace('−', '-'); return r === '' ? null : parseFloat(r); };
+const r2 = n => Math.round(n * 100) / 100;
 
 function openAccountsSheet() {
-  const saved = Array.isArray(store.state.settings.accounts) ? store.state.settings.accounts : [];
-  const list = DEFAULT_ACCOUNTS.map(d => ({ ...d, ...(saved.find(x => x.id === d.id) || {}) }));
+  const saved = (Array.isArray(store.state.settings.accounts) ? store.state.settings.accounts : []).filter(x => ACCOUNT_IDS.includes(x.id));
+  const byId = Object.fromEntries(saved.map(x => [x.id, x]));
   const a = accountsSummary(ACCOUNT_IDS);
+  const w = a?.wallets || {};
+  // Polia sa predvyplnia AKTUÁLNYM stavom (posledný zadaný + pohyby od vtedy)
+  const prefill = {
+    main: w.main ? w.main.balance : null,
+    sec: byId.sec ? Number(byId.sec.balance) : null,
+    sav: byId.sav ? r2(Number(byId.sav.balance) + (w.savings?.delta || 0)) : (w.savings?.delta ? w.savings.delta : null),
+    cash: w.cash ? w.cash.balance : null,
+  };
+  const val = n => (n == null ? '' : String(n).replace('.', ','));
   openSheet({
-    title: 'Zostatky účtov',
+    title: 'Stav účtov',
     html: `
-      <p class="muted small" style="margin:0 4px 12px">Opíš zostatky z appky ČSOB (Moje produkty). Hlavný účet sa potom sám dopočítava podľa nových platieb. Sekundárny a sporiaci účet sa zobrazia spolu ako <b>Sporenie</b>.</p>
-      ${a?.mainDelta ? `<p class="small" style="margin:0 4px 12px">Hlavný účet podľa appky teraz: <b class="num">${fmt(a.mainNow)}</b>. Ak ČSOB ukazuje inú sumu, chýba nejaká platba alebo príde neskôr.</p>` : ''}
+      <p class="muted small" style="margin:0 4px 12px">Polia ukazujú, koľko by si mal mať podľa appky. Ak sa to s bankou alebo peňaženkou nezhoduje, prepíš sumu.</p>
       <form id="acc-form" autocomplete="off">
-        ${list.map(x => `
-          <label class="field">
-            <span class="field__label">${ACCOUNT_KINDS[x.kind].icon} ${esc(x.name)}${x.kind === 'loan' ? ' — zostáva splatiť' : ''}</span>
-            <input class="input num" name="${x.id}" inputmode="decimal" placeholder="${x.kind === 'loan' ? 'napr. 16 244,88' : '0,00'}"
-              value="${x.balance != null && x.balance !== '' ? esc(String(Math.abs(x.balance)).replace('.', ',')) : ''}">
-          </label>`).join('')}
-        <button class="btn btn--primary btn--block" type="submit" style="margin-top:6px">Uložiť zostatky</button>
-        ${saved.length ? '<button class="btn btn--danger btn--block" type="button" id="acc-clear" style="margin-top:10px">Odstrániť zostatky</button>' : ''}
+        <label class="field"><span class="field__label">🏦 Hlavný účet</span><input class="input num" name="main" inputmode="decimal" placeholder="0,00" value="${val(prefill.main)}"></label>
+        <div class="field__label" style="margin-top:4px">🐷 Sporenie (zobrazí sa spolu)</div>
+        <div class="row">
+          <label class="field"><span class="field__label">Sekundárny účet</span><input class="input num" name="sec" inputmode="decimal" placeholder="0,00" value="${val(prefill.sec)}"></label>
+          <label class="field"><span class="field__label">Sporiaci účet</span><input class="input num" name="sav" inputmode="decimal" placeholder="0,00" value="${val(prefill.sav)}"></label>
+        </div>
+        <label class="field"><span class="field__label">💵 Hotovosť — koľko máš teraz v peňaženke</span><input class="input num" name="cash" inputmode="decimal" placeholder="0,00" value="${val(prefill.cash)}"></label>
+        <button class="btn btn--primary btn--block" type="submit" style="margin-top:6px">Uložiť</button>
+        ${saved.length ? '<button class="btn btn--danger btn--block" type="button" id="acc-clear" style="margin-top:10px">Odstrániť všetky zostatky</button>' : ''}
       </form>`,
     onMount(sheet, close) {
       $('#acc-form', sheet).addEventListener('submit', e => {
         e.preventDefault();
         const fd = new FormData(e.target);
-        const now = Date.now();
-        const accounts = [];
-        for (const x of list) {
-          const raw = String(fd.get(x.id) || '').replace(/\s|€/g, '').replace(',', '.').replace('−', '-');
-          if (raw === '') continue;
-          const v = parseFloat(raw);
-          if (!Number.isFinite(v)) { toast(`Skontroluj sumu: ${x.name}`); return; }
-          accounts.push({ id: x.id, name: x.name, kind: x.kind, balance: x.kind === 'loan' ? -Math.abs(v) : v, at: now });
+        const v = {};
+        for (const id of ACCOUNT_IDS) {
+          v[id] = parseMoney(fd.get(id));
+          if (v[id] != null && !Number.isFinite(v[id])) { toast('Skontroluj zadané sumy'); return; }
         }
-        store.setSetting('accounts', accounts);
+        const now = Date.now();
+        const changed = id => v[id] != null && (prefill[id] == null || Math.abs(v[id] - prefill[id]) >= 0.005);
+        const entry = (id, balance) => ({ id, name: DEFAULT_ACCOUNTS.find(d => d.id === id).name, kind: DEFAULT_ACCOUNTS.find(d => d.id === id).kind, balance: r2(balance), at: now });
+        const next = [];
+        // Hlavný účet: nezmenený ostáva (pokračuje dopočítavanie), zmenený = nový stav
+        if (v.main != null) next.push(changed('main') ? entry('main', v.main) : byId.main);
+        // Sporenie: ak sa zmenilo jedno z polí, uložia sa oba aktuálne
+        if (changed('sec') || changed('sav') || (!byId.sec && !byId.sav)) {
+          if (v.sec != null) next.push(entry('sec', v.sec));
+          if (v.sav != null) next.push(entry('sav', v.sav));
+        } else {
+          if (byId.sec && v.sec != null) next.push(byId.sec);
+          if (byId.sav && v.sav != null) next.push(byId.sav);
+        }
+        // Hotovosť: prvé zadanie = stav; neskoršia zmena = prepočítanie peňaženky (rozdiel)
+        const cashDiff = w.cash && v.cash != null && changed('cash') ? r2(v.cash - w.cash.balance) : 0;
+        if (v.cash != null) next.push(w.cash && !cashDiff ? byId.cash : (!w.cash ? entry('cash', v.cash) : byId.cash));
+        const others = (store.state.settings.accounts || []).filter(x => !ACCOUNT_IDS.includes(x.id));
+        store.setSetting('accounts', [...others, ...next.filter(Boolean)]);
         haptic('success');
         close();
+        if (cashDiff) { setTimeout(() => openCashReconcile(w.cash.balance, v.cash), 450); return; }
         const s = accountsSummary(ACCOUNT_IDS);
-        toast(s ? `🏦 Uložené · spolu ${fmt(s.liquid)}` : 'Zostatky odstránené');
+        toast(s ? `🏦 Uložené · spolu ${fmt(s.total)}` : 'Zostatky odstránené');
       });
-      $('#acc-clear', sheet)?.addEventListener('click', () => { store.setSetting('accounts', []); close(); toast('Zostatky odstránené'); });
+      $('#acc-clear', sheet)?.addEventListener('click', () => {
+        store.setSetting('accounts', (store.state.settings.accounts || []).filter(x => !ACCOUNT_IDS.includes(x.id)));
+        close(); toast('Zostatky odstránené');
+      });
+    },
+  });
+}
+
+/** Prepočítanie peňaženky: napočítaná hotovosť sa nezhoduje s appkou. */
+function openCashReconcile(expected, counted) {
+  const diff = r2(counted - expected);
+  openSheet({
+    title: 'Prepočítanie hotovosti',
+    html: `
+      <div class="glass guide">
+        <div style="display:flex;justify-content:space-between"><span class="muted">Podľa appky</span><b class="num">${fmt(expected)}</b></div>
+        <div style="display:flex;justify-content:space-between;margin-top:4px"><span class="muted">Napočítané</span><b class="num">${fmt(counted)}</b></div>
+        <div style="display:flex;justify-content:space-between;margin-top:8px;padding-top:8px;border-top:1px solid var(--hairline)"><span>Rozdiel</span><b class="num ${diff > 0 ? 'pos' : ''}">${fmtSigned(diff)}</b></div>
+      </div>
+      <p class="muted small" style="margin:12px 4px">${diff < 0 ? 'Pravdepodobne si niečo zaplatil v hotovosti a nezapísal to.' : 'Máš viac, než appka čakala — napr. ti niekto dal hotovosť.'}</p>
+      <button class="btn btn--primary btn--block" id="rec-tx">${diff < 0 ? `Zapísať ${fmt(-diff)} ako výdavok v hotovosti` : `Zapísať ${fmt(diff)} ako príjem v hotovosti`}</button>
+      <p class="muted small" style="margin:6px 4px 12px">Platba pôjde do inboxu — zvolíš kategóriu a schváliš.</p>
+      <button class="btn btn--block" id="rec-fix">Len opraviť stav na ${fmt(counted)}</button>`,
+    onMount(sheet, close) {
+      $('#rec-tx', sheet).addEventListener('click', () => {
+        store.addTransactions([{
+          amount: diff, account: 'cash', date: todayISO(), source: 'manual',
+          merchant: diff < 0 ? 'Nezapísané výdavky v hotovosti' : 'Nezapísaný príjem v hotovosti',
+          note: 'Rozdiel pri prepočítaní peňaženky',
+        }], { dedupe: false });
+        close();
+        setTab('inbox');
+        toast('💵 Rozdiel je v inboxe — zvoľ kategóriu a schváľ');
+      });
+      $('#rec-fix', sheet).addEventListener('click', () => {
+        const list = (store.state.settings.accounts || []).filter(x => x.id !== 'cash');
+        list.push({ id: 'cash', name: 'Hotovosť', kind: 'cash', balance: counted, at: Date.now() });
+        store.setSetting('accounts', list);
+        close();
+        toast(`💵 Hotovosť: ${fmt(counted)}`);
+      });
     },
   });
 }
@@ -389,31 +461,49 @@ const haptic = (() => {
   };
 })();
 
+/** Prepínač peňaženky (Účet / Hotovosť / Sporenie) */
+function walletSegHTML(attr, value, { exclude = null, allowNone = false } = {}) {
+  const opts = Object.entries(WALLETS).filter(([id]) => id !== exclude).map(([id, w]) => [id, `${w.icon} ${w.short}`]);
+  if (allowNone) opts.push(['none', '↗ Mimo']);
+  return `<div class="segmented segmented--${opts.length}" role="radiogroup">
+    ${opts.map(([id, label]) => `<button type="button" role="radio" aria-checked="${(value ?? 'none') === id}" data-${attr}="${id}" class="${(value ?? 'none') === id ? 'is-active' : ''}">${label}</button>`).join('')}
+  </div>`;
+}
+
 function cardHTML(t, s) {
   const c = CAT[s.category];
   const hint = {
+    chosen: `Zvolené: <b>${esc(c.short)}</b> — potvrď tlačidlom Schváliť`,
     rule: `Zapamätané pre „${esc(merchantKey(t.merchant))}“`,
     keyword: 'Odhad podľa názvu obchodníka',
     guess: 'Odhad — ťukni na správnu kategóriu',
   }[s.source];
+  const isTransfer = s.category === 'transfer';
+  const counter = isTransfer ? (s.counterAccount ?? null) : null;
+  const atm = isTransfer && s.source !== 'chosen' && counter === 'cash';
   return `
     <article class="card" data-id="${esc(t.id)}">
       <span class="swipe-label swipe-label--yes">SCHVÁLIŤ</span>
       <span class="swipe-label swipe-label--no">NESKÔR</span>
       <div class="card__meta">
         <span>${esc(fmtDay(t.date, true))}</span>
-        <span class="card__source">${esc(SOURCE_LABEL[t.source] || t.source)}</span>
+        <span class="card__source">${t.account !== 'main' ? `${WALLETS[t.account].icon} ${esc(WALLETS[t.account].short)} · ` : ''}${esc(SOURCE_LABEL[t.source] || t.source)}</span>
       </div>
       <div class="card__amount num ${t.amount > 0 ? 'pos' : ''}">${fmtSigned(t.amount)}</div>
       <div class="card__merchant">${esc(t.merchant)}</div>
       ${t.note ? `<div class="card__note">${esc(t.note)}</div>` : ''}
-      <div class="card__hint"><span class="dot dot--${s.source}"></span>${hint}</div>
+      <div class="card__hint"><span class="dot dot--${s.source}"></span><span>${atm ? 'Výber hotovosti — peniaze prejdú z účtu do <b>💵 Hotovosti</b>' : hint}</span></div>
+      ${isTransfer ? `
+        <div class="card__counter">
+          <span class="field__label">${t.amount < 0 ? 'Presun na' : 'Presun z'}</span>
+          ${walletSegHTML('counter', counter, { exclude: t.account, allowNone: true })}
+        </div>` : ''}
       <button class="btn btn--primary btn--approve" data-action="approve" data-cat="${c.id}">
-        Schváliť <span class="emoji">${c.icon}</span> ${esc(c.short)}
+        Schváliť <span class="emoji">${c.icon}</span> ${esc(c.short)}${isTransfer && WALLETS[counter] ? ` → ${WALLETS[counter].icon}` : ''}
       </button>
-      <div class="cat-grid">
+      <div class="cat-grid" role="radiogroup" aria-label="Kategória (zvolí, neschváli)">
         ${CATEGORIES.map(k => `
-          <button class="cat-btn ${k.id === c.id ? 'is-selected' : ''}" style="--c:${k.color}" data-action="approve" data-cat="${k.id}" aria-label="Zaradiť do ${esc(k.name)}">
+          <button class="cat-btn ${k.id === c.id ? 'is-selected' : ''}" style="--c:${k.color}" data-action="choose" data-cat="${k.id}" role="radio" aria-checked="${k.id === c.id}" aria-label="Zvoliť ${esc(k.name)}">
             <span class="emoji">${k.icon}</span>${esc(k.short)}
           </button>`).join('')}
       </div>
@@ -441,7 +531,9 @@ function approveTx(id, category, cardEl, dir = 1) {
   if (ui.focusId === id) ui.focusId = null;
   haptic('success');
 
-  store.approve(id, category); // ← uloží do LocalStorage, naučí pravidlo, okamžite prekreslí inbox
+  // Krok 2 zo 2: výslovné schválenie (tlačidlo / swipe) → uloží, naučí pravidlo, prekreslí inbox
+  const counterAccount = category === 'transfer' ? (store.suggest({ ...tx, category: 'transfer' }).counterAccount ?? null) : null;
+  store.approve(id, category, { counterAccount });
 
   const same = store.pendingSameMerchant(tx);
   const c = CAT[category];
@@ -457,7 +549,7 @@ function approveTx(id, category, cardEl, dir = 1) {
     toast(`${c.icon} Zaradené do ${c.short}`, {
       label: 'Späť',
       fn: () => {
-        store.update(id, { status: 'pending', category: null });
+        store.update(id, { status: 'pending', category: null, counterAccount: null });
         store.setRule(key, prevRule);
         ui.focusId = id;
         render();
@@ -579,6 +671,9 @@ function renderOverview() {
       </div>` : ''}
     <button class="btn btn--block btn--sm" style="margin-top:8px" data-action="export">📊 Export do Excelu</button>
 
+    <div class="section-title">Stav účtov</div>
+    <section class="glass dash dash--accounts">${accountsHTML()}</section>
+
     ${st.pending ? `
       <button class="glass alert" data-action="goto-inbox">
         <span class="alert__icon">⚡</span>
@@ -679,7 +774,7 @@ function bindTrend() {
 
 /* ---------- 3) TRANSAKCIE ---------- */
 const TX_FILTERS = [
-  ['all', 'Všetko'], ['out', 'Výdavky'], ['in', 'Príjmy'], ['pending', 'Čaká'], ['oneoff', '⭐ Jednorazové'],
+  ['all', 'Všetko'], ['out', 'Výdavky'], ['in', 'Príjmy'], ['pending', 'Čaká'], ['wallet:cash', '💵 Hotovosť'], ['oneoff', '⭐ Jednorazové'],
   ...CATEGORIES.map(c => [`cat:${c.id}`, `${c.icon} ${c.short}`]),
 ];
 
@@ -688,13 +783,23 @@ function renderTxFilters() {
     `<button class="chip ${ui.txFilter === id ? 'is-active' : ''}" data-filter="${id}" role="tab" aria-selected="${ui.txFilter === id}">${esc(label)}</button>`).join('');
 }
 
+/** Krátke označenie peňaženky v riadku: 💵 pri hotovosti, 🏦→💵 pri presune */
+function walletTag(t) {
+  const from = WALLETS[t.account];
+  if (t.category === 'transfer' && WALLETS[t.counterAccount]) {
+    const to = WALLETS[t.counterAccount];
+    return t.amount < 0 ? `${from.icon}→${to.icon} ` : `${to.icon}→${from.icon} `;
+  }
+  return t.account !== 'main' ? `${from.icon} ` : '';
+}
+
 function txRowHTML(t) {
   const c = t.category ? CAT[t.category] : null;
   return `<button class="list-row" data-action="edit-tx" data-id="${esc(t.id)}">
     <span class="list-row__icon" style="--c:${c ? c.color : '#ff9f0a'}">${c ? c.icon : '⚡'}</span>
     <span class="list-row__main">
       <span class="list-row__title">${esc(t.merchant)}</span>
-      <span class="list-row__sub">${t.status === 'pending' ? '<span class="pill">Čaká</span> ' : ''}${t.oneOff ? '⭐ ' : ''}${c ? esc(c.short) : 'Nezaradené'}${t.note ? ' · ' + esc(t.note) : ''}</span>
+      <span class="list-row__sub">${t.status === 'pending' ? '<span class="pill">Čaká</span> ' : ''}${t.oneOff ? '⭐ ' : ''}${walletTag(t)}${c ? esc(c.short) : 'Nezaradené'}${t.note ? ' · ' + esc(t.note) : ''}</span>
     </span>
     <span class="list-row__end ${t.amount > 0 ? 'pos' : ''}">${fmtSigned(t.amount)}</span>
   </button>`;
@@ -733,6 +838,7 @@ function parseQuery(raw) {
     if (/^(prijm|prijem|mzd|vyplat)/.test(t)) { f.cats.add('income'); continue; }
     if (/^(vydav|vydaj)/.test(t)) { f.type = 'out'; continue; }
     if (/^cak/.test(t)) { f.pending = true; continue; }
+    if (/^(hotov|cash|kes)/.test(t)) { f.wallet = 'cash'; continue; }
     if (/^(jednoraz|⭐)/.test(t)) { f.oneOff = true; continue; }
     if (t.length >= 3) {
       const cat = CATEGORIES.find(c => c.id !== 'income' && (normText(c.short).startsWith(t) || normText(c.name).split(/[^a-z]+/).some(w => w.length >= 3 && w.startsWith(t))));
@@ -761,6 +867,7 @@ function queryChips(f) {
   if (f.year) chips.push(`📅 rok ${f.year}`);
   if (f.type) chips.push(f.type === 'in' ? '↓ Príjmy' : '↑ Výdavky');
   if (f.pending) chips.push('⚡ Čaká');
+  if (f.wallet) chips.push(`${WALLETS[f.wallet].icon} ${WALLETS[f.wallet].label}`);
   if (f.oneOff) chips.push('⭐ Jednorazové');
   for (const t of f.text) chips.push(`🔍 „${t}“`);
   return chips;
@@ -775,7 +882,9 @@ function filteredTx() {
       if (f === 'in' && t.amount <= 0) return false;
       if (f === 'pending' && t.status !== 'pending') return false;
       if (f === 'oneoff' && !t.oneOff) return false;
+      if (f.startsWith('wallet:') && t.account !== f.slice(7) && t.counterAccount !== f.slice(7)) return false;
       if (f.startsWith('cat:') && t.category !== f.slice(4)) return false;
+      if (fq.wallet && t.account !== fq.wallet && t.counterAccount !== fq.wallet) return false;
       if (fq.cats.size && !fq.cats.has(t.category)) return false;
       const abs = Math.abs(t.amount);
       if (fq.min != null && abs < fq.min) return false;
@@ -892,61 +1001,107 @@ function catGridHTML(selected, action = 'pick-cat') {
 
 /* ---------- Pridať ručne ---------- */
 function openAddSheet(prefill = {}) {
-  let type = prefill.amount > 0 ? 'in' : 'out';
+  let type = prefill.type || (prefill.amount > 0 ? 'in' : 'out');
   let cat = null;
+  let wallet = WALLETS[prefill.account] ? prefill.account : 'main';
+  let from = 'main', to = 'cash';
+  let oneOff = false;
   openSheet({
     title: 'Nová platba',
     html: `
       <form id="add-form" autocomplete="off">
-        <div class="segmented" role="tablist">
+        <div class="segmented segmented--3" role="tablist">
           <button type="button" data-type="out" class="${type === 'out' ? 'is-active' : ''}">Výdavok</button>
           <button type="button" data-type="in" class="${type === 'in' ? 'is-active' : ''}">Príjem</button>
+          <button type="button" data-type="move" class="${type === 'move' ? 'is-active' : ''}">Presun</button>
         </div>
         <label class="field"><input class="input input--amount num" name="amount" inputmode="decimal" placeholder="0,00 €" value="${prefill.amount ? esc(String(Math.abs(prefill.amount)).replace('.', ',')) : ''}" required></label>
-        <label class="field"><span class="field__label">Obchodník / popis</span><input class="input" name="merchant" placeholder="napr. Lidl" value="${esc(prefill.merchant || '')}" required></label>
-        <div class="row">
-          <label class="field"><span class="field__label">Dátum</span><input class="input" type="date" name="date" value="${esc(prefill.date || todayISO())}"></label>
+
+        <div id="add-wallet">
+          <div class="field__label">Zaplatené z / prijaté do</div>
+          <div id="add-wallet-seg"></div>
         </div>
+        <div id="add-move" hidden>
+          <div class="field__label">Z peňaženky</div><div id="add-from-seg"></div>
+          <div class="field__label">Do peňaženky</div><div id="add-to-seg"></div>
+          <p class="muted small" style="margin:-4px 4px 12px">Napr. výber z bankomatu (Účet → Hotovosť). Presun sa do výdavkov neráta, len zmení zostatky.</p>
+        </div>
+
+        <label class="field"><span class="field__label" id="add-merchant-label">Obchodník / popis</span><input class="input" name="merchant" placeholder="napr. Lidl" value="${esc(prefill.merchant || '')}"></label>
+        <label class="field"><span class="field__label">Dátum</span><input class="input" type="date" name="date" value="${esc(prefill.date || todayISO())}"></label>
         <label class="field"><span class="field__label">Poznámka (nepovinné)</span><input class="input" name="note" value="${esc(prefill.note || '')}"></label>
-        <button type="button" class="switch-row" id="add-oneoff" role="switch" aria-checked="${false ? 'true' : 'false'}">
-          <span class="switch-row__text"><span>⭐ Jednorazový výdavok</span><span class="switch-row__sub">Väčší nákup, ktorý sa neopakuje každý mesiac</span></span>
-          <span class="switch" aria-hidden="true"></span>
-        </button>
-        <div class="field__label" style="margin-top:6px">Kategória (nepovinné — inak ide do inboxu)</div>
-        ${catGridHTML(null)}
+        <div id="add-extra">
+          <button type="button" class="switch-row" id="add-oneoff" role="switch" aria-checked="false">
+            <span class="switch-row__text"><span>⭐ Jednorazový výdavok</span><span class="switch-row__sub">Väčší nákup, ktorý sa neopakuje každý mesiac</span></span>
+            <span class="switch" aria-hidden="true"></span>
+          </button>
+          <div class="field__label" style="margin-top:6px">Kategória (nepovinné — inak ide do inboxu na schválenie)</div>
+          ${catGridHTML(null)}
+        </div>
         <button class="btn btn--primary btn--block" style="margin-top:16px" type="submit" id="add-submit">Pridať do inboxu</button>
       </form>`,
     onMount(sheet, close) {
       const form = $('#add-form', sheet);
-      $('#add-oneoff', sheet).addEventListener('click', e => {
-        const el = e.currentTarget;
-        el.setAttribute('aria-checked', String(el.getAttribute('aria-checked') !== 'true'));
-      });
       const submit = $('#add-submit', sheet);
-      $$('[data-type]', sheet).forEach(b => b.addEventListener('click', () => {
-        type = b.dataset.type;
-        $$('[data-type]', sheet).forEach(x => x.classList.toggle('is-active', x === b));
-      }));
-      $$('[data-action="pick-cat"]', sheet).forEach(b => b.addEventListener('click', () => {
-        cat = cat === b.dataset.cat ? null : b.dataset.cat;
-        $$('[data-action="pick-cat"]', sheet).forEach(x => x.classList.toggle('is-selected', x.dataset.cat === cat));
-        submit.textContent = cat ? `Pridať a zaradiť ${CAT[cat].icon}` : 'Pridať do inboxu';
-        if (cat === 'income') { type = 'in'; $$('[data-type]', sheet).forEach(x => x.classList.toggle('is-active', x.dataset.type === 'in')); }
-      }));
+      const draw = () => {
+        const move = type === 'move';
+        $('#add-wallet', sheet).hidden = move;
+        $('#add-move', sheet).hidden = !move;
+        $('#add-extra', sheet).hidden = move;
+        $('#add-oneoff', sheet).hidden = type !== 'out';
+        $('#add-wallet-seg', sheet).innerHTML = walletSegHTML('wallet', wallet);
+        $('#add-from-seg', sheet).innerHTML = walletSegHTML('from', from);
+        $('#add-to-seg', sheet).innerHTML = walletSegHTML('to', to, { exclude: from });
+        $('#add-merchant-label', sheet).textContent = move ? 'Popis (nepovinné)' : 'Obchodník / popis';
+        $$('[data-type]', sheet).forEach(x => x.classList.toggle('is-active', x.dataset.type === type));
+        submit.textContent = move ? `Pridať presun ${WALLETS[from].icon} → ${WALLETS[to].icon}`
+          : cat ? `Pridať a zaradiť ${CAT[cat].icon}` : 'Pridať do inboxu';
+      };
+      draw();
+      form.addEventListener('click', e => {
+        const t = e.target.closest('button');
+        if (!t) return;
+        if (t.dataset.type) { type = t.dataset.type; draw(); }
+        else if (t.dataset.wallet) { wallet = t.dataset.wallet; draw(); }
+        else if (t.dataset.from) { from = t.dataset.from; if (to === from) to = Object.keys(WALLETS).find(w => w !== from); draw(); }
+        else if (t.dataset.to) { to = t.dataset.to; draw(); }
+        else if (t.id === 'add-oneoff') { oneOff = !oneOff; t.setAttribute('aria-checked', String(oneOff)); }
+        else if (t.dataset.action === 'pick-cat') {
+          cat = cat === t.dataset.cat ? null : t.dataset.cat;
+          $$('[data-action="pick-cat"]', sheet).forEach(x => x.classList.toggle('is-selected', x.dataset.cat === cat));
+          if (cat === 'income') type = 'in';
+          draw();
+        }
+      });
       form.addEventListener('submit', e => {
         e.preventDefault();
         const fd = new FormData(form);
-        const value = parseFloat(String(fd.get('amount')).replace(/\s/g, '').replace(',', '.'));
+        const value = parseFloat(String(fd.get('amount')).replace(/\s|€/g, '').replace(',', '.'));
         if (!Number.isFinite(value) || value === 0) { toast('Zadaj platnú sumu'); return; }
+        const date = fd.get('date') || todayISO();
+        const note = String(fd.get('note') || '').trim();
+        let merchant = String(fd.get('merchant') || '').trim();
+
+        if (type === 'move') {
+          const label = from === 'main' && to === 'cash' ? 'Výber hotovosti' : from === 'cash' && to === 'main' ? 'Vklad hotovosti' : `Presun ${WALLETS[from].short} → ${WALLETS[to].short}`;
+          store.addTransactions([{
+            amount: -Math.abs(value), merchant: merchant || label, date, note, source: 'manual',
+            account: from, counterAccount: to, category: 'transfer', status: 'approved',
+          }], { dedupe: false });
+          haptic('success');
+          close();
+          toast(`${WALLETS[from].icon} → ${WALLETS[to].icon} Presun ${fmt(value)} uložený`);
+          return;
+        }
+        if (!merchant) { toast('Zadaj obchodníka alebo popis'); return; }
         const amount = type === 'in' ? Math.abs(value) : -Math.abs(value);
         const { items } = store.addTransactions([{
-          amount, merchant: String(fd.get('merchant')).trim(), date: fd.get('date') || todayISO(),
-          note: String(fd.get('note') || '').trim(), source: prefill.source || 'manual',
-          oneOff: $('#add-oneoff', sheet).getAttribute('aria-checked') === 'true',
+          amount, merchant, date, note, source: prefill.source || 'manual', account: wallet, oneOff: type === 'out' && oneOff,
         }], { dedupe: false });
+        // Kategória zvolená vo formulári + ťuknutie na „Pridať a zaradiť“ = výslovné schválenie
         if (cat && items[0]) store.approve(items[0].id, cat);
         close();
-        toast(cat ? `${CAT[cat].icon} Pridané a zaradené` : 'Pridané do inboxu');
+        toast(cat ? `${CAT[cat].icon} Pridané a zaradené${wallet !== 'main' ? ` · ${WALLETS[wallet].icon} ${WALLETS[wallet].short}` : ''}` : 'Pridané do inboxu na schválenie');
         if (!cat) setTab('inbox');
       });
       if (!prefill.amount) setTimeout(() => $('[name="amount"]', sheet).focus(), 350);
@@ -954,49 +1109,87 @@ function openAddSheet(prefill = {}) {
   });
 }
 
-/* ---------- Úprava transakcie ---------- */
+/* ---------- Úprava transakcie ----------
+ * Zmeny sa uložia až tlačidlom. Čakajúca platba ostáva čakajúca, kým ju výslovne neschváliš.
+ */
 function openEditSheet(id) {
   const t = store.get(id);
   if (!t) return;
+  const pending = t.status === 'pending';
+  let cat = t.category || (pending ? store.suggest(t).category : null);
+  let wallet = t.account;
+  let counter = t.counterAccount ?? (cat === 'transfer' ? store.suggest({ ...t, category: 'transfer' }).counterAccount ?? null : null);
+  let oneOff = t.oneOff;
   openSheet({
-    title: 'Upraviť platbu',
+    title: pending ? 'Platba čaká na schválenie' : 'Upraviť platbu',
     html: `
       <form id="edit-form" autocomplete="off">
         <label class="field"><span class="field__label">Suma (záporná = výdavok)</span><input class="input input--amount num" name="amount" inputmode="decimal" value="${esc(String(t.amount).replace('.', ','))}"></label>
         <label class="field"><span class="field__label">Obchodník</span><input class="input" name="merchant" value="${esc(t.merchant)}"></label>
         <label class="field"><span class="field__label">Dátum</span><input class="input" type="date" name="date" value="${esc(t.date)}"></label>
         <label class="field"><span class="field__label">Poznámka</span><input class="input" name="note" value="${esc(t.note)}"></label>
-        <button type="button" class="switch-row" id="edit-oneoff" role="switch" aria-checked="${t.oneOff ? 'true' : 'false'}">
-          <span class="switch-row__text"><span>⭐ Jednorazový výdavok</span><span class="switch-row__sub">Uloží sa hneď · v Prehľade sa ráta zvlášť</span></span>
+        <div class="field__label">Peňaženka</div>
+        <div id="edit-wallet"></div>
+        <button type="button" class="switch-row" id="edit-oneoff" role="switch" aria-checked="${oneOff}">
+          <span class="switch-row__text"><span>⭐ Jednorazový výdavok</span><span class="switch-row__sub">V Prehľade sa ráta zvlášť</span></span>
           <span class="switch" aria-hidden="true"></span>
         </button>
-        <div class="field__label" style="margin-top:6px">Kategória — ťuknutím sa uloží hneď</div>
-        ${catGridHTML(t.category, 'set-cat')}
-        <button class="btn btn--primary btn--block" style="margin-top:16px" type="submit">Uložiť zmeny</button>
+        <div class="field__label" style="margin-top:6px">Kategória${pending ? ' — zvolí sa, schváliš tlačidlom nižšie' : ''}</div>
+        ${catGridHTML(cat, 'set-cat')}
+        <div id="edit-counter" style="margin-top:12px"></div>
+        ${pending ? `
+          <button class="btn btn--primary btn--block btn--approve" style="margin-top:16px" type="submit" data-mode="approve" id="edit-approve"></button>
+          <button class="btn btn--block" style="margin-top:10px" type="submit" data-mode="save">Uložiť bez schválenia</button>`
+        : `<button class="btn btn--primary btn--block" style="margin-top:16px" type="submit" data-mode="save">Uložiť zmeny</button>`}
         <button class="btn btn--danger btn--block" style="margin-top:10px" type="button" id="edit-delete">Zmazať platbu</button>
       </form>`,
     onMount(sheet, close) {
-      $$('[data-action="set-cat"]', sheet).forEach(b => b.addEventListener('click', () => {
-        store.approve(id, b.dataset.cat); // uloží + naučí pravidlo + prekreslí pozadie
-        $$('[data-action="set-cat"]', sheet).forEach(x => x.classList.toggle('is-selected', x === b));
-        toast(`${CAT[b.dataset.cat].icon} Uložené · pravidlo aktualizované`);
-      }));
-      $('#edit-form', sheet).addEventListener('submit', e => {
+      const form = $('#edit-form', sheet);
+      const draw = () => {
+        $('#edit-wallet', sheet).innerHTML = walletSegHTML('wallet', wallet);
+        $('#edit-counter', sheet).innerHTML = cat === 'transfer'
+          ? `<div class="field__label">${String(form.amount.value).trim().startsWith('-') || String(form.amount.value).trim().startsWith('−') ? 'Presun na' : 'Presun z'}</div>${walletSegHTML('counter', counter, { exclude: wallet, allowNone: true })}`
+          : '';
+        $$('[data-action="set-cat"]', sheet).forEach(x => x.classList.toggle('is-selected', x.dataset.cat === cat));
+        const ab = $('#edit-approve', sheet);
+        if (ab) ab.innerHTML = cat ? `Schváliť <span class="emoji">${CAT[cat].icon}</span> ${esc(CAT[cat].short)}` : 'Zvoľ kategóriu';
+      };
+      draw();
+      form.addEventListener('click', e => {
+        const b = e.target.closest('button');
+        if (!b || b.type === 'submit') return;
+        if (b.dataset.action === 'set-cat') { cat = b.dataset.cat; if (cat === 'transfer' && counter == null) counter = store.suggest({ ...t, category: 'transfer' }).counterAccount ?? null; draw(); }
+        else if (b.dataset.wallet) { wallet = b.dataset.wallet; if (counter === wallet) counter = null; draw(); }
+        else if (b.dataset.counter) { counter = b.dataset.counter; draw(); }
+        else if (b.id === 'edit-oneoff') { oneOff = !oneOff; b.setAttribute('aria-checked', String(oneOff)); }
+      });
+      form.addEventListener('submit', e => {
         e.preventDefault();
-        const fd = new FormData(e.target);
-        const amount = parseFloat(String(fd.get('amount')).replace(/\s/g, '').replace(',', '.').replace('−', '-'));
+        const mode = e.submitter?.dataset.mode || 'save';
+        const fd = new FormData(form);
+        const amount = parseFloat(String(fd.get('amount')).replace(/\s|€/g, '').replace(',', '.').replace('−', '-'));
         if (!Number.isFinite(amount) || amount === 0) { toast('Zadaj platnú sumu'); return; }
-        store.update(id, { amount, merchant: String(fd.get('merchant')).trim() || t.merchant, date: fd.get('date'), note: String(fd.get('note')).trim() });
+        const patch = {
+          amount, merchant: String(fd.get('merchant')).trim() || t.merchant, date: fd.get('date'), note: String(fd.get('note')).trim(),
+          account: wallet, oneOff, category: cat, counterAccount: cat === 'transfer' ? counter : null,
+        };
+        if (pending) {
+          store.choose(id, patch); // uloží zmeny, platba ostáva čakajúca
+          if (mode === 'approve') {
+            if (!cat) { toast('Najprv zvoľ kategóriu'); return; }
+            close();
+            approveTx(id, cat);
+          } else {
+            close();
+            toast('Uložené · platba stále čaká na schválenie');
+          }
+          return;
+        }
+        store.update(id, patch);
         close();
         toast('Uložené');
       });
       $('#edit-delete', sheet).addEventListener('click', () => { close(); deleteTx(id); });
-      $('#edit-oneoff', sheet).addEventListener('click', e => {
-        const on = e.currentTarget.getAttribute('aria-checked') !== 'true';
-        e.currentTarget.setAttribute('aria-checked', String(on));
-        store.update(id, { oneOff: on });
-        toast(on ? '⭐ Označené ako jednorazové' : 'Štítok jednorazové odstránený');
-      });
     },
   });
 }
@@ -1041,7 +1234,7 @@ function openSettings() {
           <span class="switch" aria-hidden="true"></span>
         </button>
         ${row('budget', '🎯', 'Mesačný rozpočet', Number(store.state.settings.budget) ? fmtShort(store.state.settings.budget) : 'Nenastavený')}
-        ${row('accounts', '🏦', 'Zostatky účtov', accountsSummary(ACCOUNT_IDS) ? `Hlavný účet + sporenie: ${fmt(accountsSummary(ACCOUNT_IDS).liquid)}` : 'Nezadané')}
+        ${row('accounts', '🏦', 'Stav účtov a hotovosti', accountsSummary(ACCOUNT_IDS) ? `Spolu ${fmt(accountsSummary(ACCOUNT_IDS).total)}` : 'Nezadané')}
       </div>
 
       <div class="section-title">Pravidlá</div>
@@ -1742,12 +1935,29 @@ function bindEvents() {
   $('#btn-settings').addEventListener('click', openSettings);
 
   $('#view-inbox').addEventListener('click', e => {
+    const cb = e.target.closest('[data-counter]');
+    if (cb) {
+      const id = cb.closest('.card')?.dataset.id;
+      ui.focusId = id;
+      // voľba cieľa zároveň zvolí kategóriu Presun (inak by sa cieľ pri návrhu neuložil)
+      store.choose(id, { category: 'transfer', counterAccount: cb.dataset.counter });
+      return;
+    }
     const b = e.target.closest('[data-action]');
     if (!b) return;
     const card = b.closest('.card');
     const id = card?.dataset.id || b.dataset.id;
     switch (b.dataset.action) {
       case 'approve': approveTx(id, b.dataset.cat, card, 1); break;
+      case 'choose': {
+        // Krok 1 zo 2: len zvolí kategóriu — platba ostáva v inboxe, kým ju používateľ neschváli
+        const tx = store.get(id);
+        const patch = { category: b.dataset.cat };
+        if (b.dataset.cat === 'transfer' && tx && tx.counterAccount == null) patch.counterAccount = store.suggest({ ...tx, category: 'transfer' }).counterAccount ?? null;
+        ui.focusId = id;
+        store.choose(id, patch);
+        break;
+      }
       case 'snooze': flyOut(card, -1); store.snooze(id); toast('Presunuté na koniec frontu'); break;
       case 'edit': openEditSheet(id); break;
       case 'delete': flyOut(card, -1); deleteTx(id); break;
@@ -1776,6 +1986,7 @@ function bindEvents() {
     if (!b) return;
     if (b.dataset.action === 'month') { ui.month = shiftMonth(ui.month, +b.dataset.delta); renderOverview(); }
     else if (b.dataset.action === 'export') openExportSheet({ kind: 'month', anchor: `${ui.month}-01` });
+    else if (b.dataset.action === 'accounts') openAccountsSheet();
     else if (b.dataset.action === 'goto-inbox') setTab('inbox');
     else if (b.dataset.action === 'filter-cat') { ui.txFilter = `cat:${b.dataset.cat}`; ui.txQuery = ''; $('#tx-search').value = ''; setTab('tx'); }
   });
