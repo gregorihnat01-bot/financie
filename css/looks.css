@@ -1,0 +1,311 @@
+/* =========================================================================
+   Vzhľady (prepínač Vzhľad). Každý mení tokeny z app.css a pár komponentov.
+   Bez atribútu data-look platí pôvodný vzhľad (čierna OLED, sklo, zelená).
+   ========================================================================= */
+
+/* Spoločné pre všetky nové vzhľady: bez skla, bez farebných škvŕn a žiary */
+html[data-look] { --blur: none; --float-text: #fff; }
+html[data-look] .ambient,
+html[data-look] .splash__glow { display: none; }
+html[data-look] .card { box-shadow: var(--card-shadow); }
+html[data-look] .toast,
+html[data-look] .tooltip,
+html[data-look] .look-switch { color: var(--float-text); }
+/* Svetlé vzhľady: pásik pod stavovým riadkom iPhonu, kým sa appka nereštartuje (biely text hodín) */
+html[data-look] body::before {
+  content: ""; position: fixed; inset: 0 0 auto; z-index: 999; pointer-events: none;
+  height: var(--safe-t); background: var(--status-band, transparent);
+}
+
+/* Kategórie v zoznamoch: farebný znak namiesto emoji v štvorčeku */
+html[data-look] .list-row__icon,
+html[data-look] .queue .list-row__icon {
+  font-size: 0; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--c, var(--text-3)); align-self: center;
+}
+html[data-look] .cat-row__icon { font-size: 0; width: 10px; height: 10px; border-radius: 50%; background: var(--c); justify-self: center; }
+html[data-look] .cat-btn .emoji { display: none; }
+html[data-look] .cat-btn { min-height: 46px; font-size: 12px; font-weight: 600; color: var(--text-2); }
+html[data-look] .cat-btn::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--c); margin-bottom: 2px; }
+
+/* -------------------------------------------------------------------------
+   1. Bloček: pokladničný bloček
+   ------------------------------------------------------------------------- */
+html[data-look="blocek"] {
+  color-scheme: light;
+  --bg: #e9eae6; --glass: #fbfbf8; --glass-strong: #e2e3dd; --glass-press: #d6d7d1;
+  --hairline: rgba(22, 22, 22, .22);
+  --text: #161616; --text-2: #595a55; --text-3: #94958f;
+  --accent: #161616; --accent-press: #000; --on-accent: #fbfbf8;
+  --pos: #1d6b3b; --link: #161616; --red: #b3261e; --orange: #9a5800;
+  --card-bg: #fbfbf8; --card-border: transparent; --card-shadow: none;
+  --field: #ecede8; --field-2: #e2e3dd; --seg-active: #fbfbf8;
+  --track: rgba(0, 0, 0, .07); --track-2: rgba(0, 0, 0, .12);
+  --top-bg: #e9eae6; --bar-bg: #fbfbf8; --bar-border: rgba(0, 0, 0, .3);
+  --sheet-bg: #fbfbf8; --sheet-border: rgba(0, 0, 0, .25); --grab: rgba(0, 0, 0, .3); --scrim: rgba(20, 20, 20, .35);
+  --float-bg: #161616; --float-shadow: none; --float-text: #fbfbf8;
+  --chip-on-bg: #161616; --chip-on-text: #fbfbf8;
+  --soft-accent: rgba(29, 107, 59, .08); --soft-accent-border: rgba(29, 107, 59, .35);
+  --bar-out: #a3a49e; --code-bg: #e2e3dd; --note-bg: #ecede8; --query-bg: #161616; --query-text: #fbfbf8;
+  --font: "IBM Plex Mono", ui-monospace, Menlo, monospace; --font-display: var(--font); --font-num: var(--font);
+  --r-sm: 2px; --r: 2px; --r-lg: 0; --r-xl: 0;
+  --status-band: #161616;
+}
+html[data-look="blocek"] body { font-size: 15px; letter-spacing: 0; }
+html[data-look="blocek"] .topbar__title { font-size: 26px; letter-spacing: -0.02em; }
+html[data-look="blocek"] .glass,
+html[data-look="blocek"] .card { border: 0; border-radius: 0; }
+/* zúbkovaný spodok ako odtrhnutý bloček */
+html[data-look="blocek"] .card,
+html[data-look="blocek"] .dash { position: relative; margin-bottom: 14px; }
+html[data-look="blocek"] .card::after,
+html[data-look="blocek"] .dash::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -7px; height: 8px;
+  background: radial-gradient(circle at 5px 0, var(--card-bg) 5px, transparent 5.5px) 0 0 / 10px 8px repeat-x;
+}
+html[data-look="blocek"] .dash { overflow: visible; }
+html[data-look="blocek"] .stack__ghost { display: none; }
+html[data-look="blocek"] .card__amount { font-size: 36px; font-weight: 700; letter-spacing: -0.03em; }
+html[data-look="blocek"] .card__merchant { font-size: 16px; text-transform: uppercase; letter-spacing: .02em; }
+html[data-look="blocek"] .card__hint { border-top: 1px dashed var(--hairline); padding-top: 12px; }
+html[data-look="blocek"] .dash-hero__value { font-size: 34px; }
+html[data-look="blocek"] .list-row + .list-row,
+html[data-look="blocek"] .cat-row + .cat-row,
+html[data-look="blocek"] .queue-item + .queue-item { border-top: 1px dashed var(--hairline); }
+html[data-look="blocek"] .day-head { border-bottom: 1px dashed var(--hairline); padding-bottom: 6px; }
+html[data-look="blocek"] .btn { border: 1px solid var(--text); border-radius: 2px; background: transparent; }
+html[data-look="blocek"] .btn--primary { background: var(--accent); }
+html[data-look="blocek"] .btn--danger { border-color: var(--red); }
+html[data-look="blocek"] .card__footer .btn,
+html[data-look="blocek"] .btn--ghost { border: 0; }
+html[data-look="blocek"] .cat-btn { border: 1px dashed var(--hairline); border-radius: 0; background: transparent; }
+html[data-look="blocek"] .cat-btn.is-selected { border: 1px solid var(--text); background: var(--glass-strong); color: var(--text); }
+html[data-look="blocek"] .cat-btn::before { border-radius: 0; }
+html[data-look="blocek"] .list-row__icon,
+html[data-look="blocek"] .cat-row__icon { border-radius: 0; }
+html[data-look="blocek"] .qa__icon { border-radius: 0; border: 1px dashed var(--text-3); background: transparent; }
+html[data-look="blocek"] .qa:first-child .qa__icon { border: 0; }
+html[data-look="blocek"] .tabbar { border-top: 1px dashed var(--bar-border); }
+html[data-look="blocek"] .chip, html[data-look="blocek"] .segmented { border-radius: 2px; }
+html[data-look="blocek"] .segmented button { border-radius: 2px; }
+html[data-look="blocek"] .segmented button.is-active { box-shadow: inset 0 0 0 1px var(--text); }
+html[data-look="blocek"] .meter, html[data-look="blocek"] .meter i, html[data-look="blocek"] .stackbar,
+html[data-look="blocek"] .stackbar__seg, html[data-look="blocek"] .cat-row__bar, html[data-look="blocek"] .cat-row__bar i { border-radius: 0 !important; }
+html[data-look="blocek"] .all-clear { border-radius: 0; border-style: dashed; }
+html[data-look="blocek"] .all-clear__check { border-radius: 0; }
+
+/* -------------------------------------------------------------------------
+   2. Tabuľa: výsledková tabuľa, obrovské úzke číslice
+   ------------------------------------------------------------------------- */
+html[data-look="tabula"] {
+  --bg: #1b1e21; --glass: #24282c; --glass-strong: #2d3237; --glass-press: #363c42;
+  --hairline: rgba(255, 255, 255, .07);
+  --text: #eceef0; --text-2: #9aa2aa; --text-3: #616a72;
+  --accent: #ffb020; --accent-press: #e89a00; --on-accent: #1b1e21;
+  --pos: #ffb020; --link: #ffb020; --red: #ff6b5b;
+  --card-bg: #24282c; --card-border: rgba(255, 255, 255, .06); --card-shadow: none;
+  --field: #2d3237; --field-2: #2d3237; --seg-active: #3c434a;
+  --track: rgba(255, 255, 255, .06); --track-2: rgba(255, 255, 255, .1);
+  --top-bg: #1b1e21; --bar-bg: #15181a; --bar-border: rgba(255, 255, 255, .06);
+  --sheet-bg: #22262a; --sheet-border: rgba(255, 255, 255, .08); --scrim: rgba(0, 0, 0, .6);
+  --float-bg: #2d3237; --float-shadow: 0 8px 24px rgba(0, 0, 0, .4); --float-text: #eceef0;
+  --chip-on-bg: #ffb020; --chip-on-text: #1b1e21;
+  --soft-accent: rgba(255, 176, 32, .1); --soft-accent-border: rgba(255, 176, 32, .3);
+  --bar-out: #4c545c; --code-bg: #2d3237; --note-bg: rgba(255, 176, 32, .1); --query-bg: rgba(255, 176, 32, .14); --query-text: #ffcb6b;
+  --font: "Barlow", system-ui, sans-serif;
+  --font-display: "Barlow Condensed", "Barlow", sans-serif; --font-num: "Barlow Condensed", "Barlow", sans-serif;
+  --r-sm: 6px; --r: 8px; --r-lg: 10px; --r-xl: 12px;
+}
+html[data-look="tabula"] .topbar__title { font-size: 42px; font-weight: 700; letter-spacing: 0; }
+html[data-look="tabula"] .card__amount { font-size: 76px; font-weight: 700; letter-spacing: -0.01em; line-height: .95; color: var(--text); }
+html[data-look="tabula"] .card__amount.pos { color: var(--pos); }
+html[data-look="tabula"] .dash-hero__value { font-size: 64px; font-weight: 700; line-height: 1; }
+html[data-look="tabula"] .hero__value { font-size: 60px; font-weight: 700; }
+html[data-look="tabula"] .tile__value, html[data-look="tabula"] .acc-tile b { font-size: 26px; font-weight: 700; }
+html[data-look="tabula"] .fact__value { font-size: 30px; font-weight: 700; }
+html[data-look="tabula"] .list-row__end, html[data-look="tabula"] .cat-row__val { font-size: 19px; font-weight: 600; }
+html[data-look="tabula"] .card { padding-top: 18px; }
+html[data-look="tabula"] .stack__ghost { border-radius: 12px; }
+html[data-look="tabula"] .list-row__icon, html[data-look="tabula"] .cat-row__icon,
+html[data-look="tabula"] .cat-btn::before { border-radius: 2px; }
+html[data-look="tabula"] .cat-btn { border-radius: 6px; }
+html[data-look="tabula"] .qa__icon { border-radius: 8px; }
+html[data-look="tabula"] .chip { border-radius: 6px; }
+html[data-look="tabula"] .meter { height: 10px; border-radius: 2px; }
+html[data-look="tabula"] .meter i { border-radius: 2px; }
+html[data-look="tabula"] .tab__label { font-family: var(--font-display); font-size: 12px; letter-spacing: .02em; }
+
+/* -------------------------------------------------------------------------
+   3. Plagát: švajčiarsky plagát, linky namiesto kariet
+   ------------------------------------------------------------------------- */
+html[data-look="plagat"] {
+  color-scheme: light;
+  --bg: #fff; --glass: transparent; --glass-strong: #f0f0f0; --glass-press: #e4e4e4;
+  --hairline: #000;
+  --text: #000; --text-2: #555; --text-3: #9a9a9a;
+  --accent: #e2231a; --accent-press: #b81a12; --on-accent: #fff;
+  --pos: #0a7d3b; --link: #e2231a; --red: #e2231a; --orange: #b85c00;
+  --card-bg: #fff; --card-border: transparent; --card-shadow: none;
+  --field: #f0f0f0; --field-2: #f0f0f0; --seg-active: #000;
+  --track: #ececec; --track-2: #dedede;
+  --top-bg: #fff; --bar-bg: #fff; --bar-border: #000;
+  --sheet-bg: #fff; --sheet-border: #000; --grab: #000; --scrim: rgba(0, 0, 0, .4);
+  --float-bg: #000; --float-shadow: none; --float-text: #fff;
+  --chip-on-bg: #000; --chip-on-text: #fff;
+  --soft-accent: #fff; --soft-accent-border: #000;
+  --bar-out: #c4c4c4; --code-bg: #f0f0f0; --note-bg: #f0f0f0; --query-bg: #000; --query-text: #fff;
+  --font: "Archivo", "Helvetica Neue", Arial, sans-serif; --font-display: var(--font); --font-num: var(--font);
+  --r-sm: 0; --r: 0; --r-lg: 0; --r-xl: 0;
+  --status-band: #000;
+}
+html[data-look="plagat"] .topbar__title { font-size: 50px; font-weight: 900; letter-spacing: -0.055em; line-height: .95; }
+html[data-look="plagat"] .glass,
+html[data-look="plagat"] .card,
+html[data-look="plagat"] .dash {
+  border: 0; border-top: 3px solid #000; border-radius: 0; background: transparent;
+  padding-left: 0; padding-right: 0;
+}
+html[data-look="plagat"] .stack__ghost { display: none; }
+html[data-look="plagat"] .list .list-row { padding-left: 0; padding-right: 0; }
+html[data-look="plagat"] .list-row + .list-row,
+html[data-look="plagat"] .cat-row + .cat-row { border-top: 1px solid #000; }
+html[data-look="plagat"] .list-row__icon { display: none; }
+html[data-look="plagat"] .card__amount { font-size: 60px; font-weight: 900; letter-spacing: -0.05em; }
+html[data-look="plagat"] .card__merchant { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
+html[data-look="plagat"] .dash-hero__value, html[data-look="plagat"] .hero__value { font-size: 56px; font-weight: 900; letter-spacing: -0.05em; }
+html[data-look="plagat"] .dash-hero, html[data-look="plagat"] .dash-budget { padding-left: 0; padding-right: 0; margin-left: 0; margin-right: 0; width: 100%; }
+html[data-look="plagat"] .dash-budget { border: 0; border-top: 1px solid #000; background: transparent; border-radius: 0; }
+html[data-look="plagat"] .tile__value, html[data-look="plagat"] .fact__value { font-weight: 900; letter-spacing: -0.03em; }
+html[data-look="plagat"] .section-title { color: #000; font-weight: 800; letter-spacing: 0; text-transform: none; font-size: 17px; }
+html[data-look="plagat"] .btn { border: 2px solid #000; border-radius: 0; background: #fff; }
+html[data-look="plagat"] .btn--primary { background: var(--accent); border-color: var(--accent); }
+html[data-look="plagat"] .btn--danger { color: var(--red); border-color: var(--red); }
+html[data-look="plagat"] .card__footer .btn, html[data-look="plagat"] .btn--ghost { border: 0; background: transparent; }
+html[data-look="plagat"] .cat-btn { border: 1px solid #000; border-radius: 0; background: #fff; color: #000; }
+html[data-look="plagat"] .cat-btn.is-selected { background: #000; color: #fff; border-color: #000; }
+html[data-look="plagat"] .cat-btn::before, html[data-look="plagat"] .cat-row__icon { border-radius: 0; }
+html[data-look="plagat"] .segmented button.is-active { color: #fff; }
+html[data-look="plagat"] .qa__icon { border-radius: 0; border: 2px solid #000; background: #fff; }
+html[data-look="plagat"] .qa:first-child .qa__icon { border-color: var(--accent); }
+html[data-look="plagat"] .tabbar { border-top: 2px solid #000; }
+html[data-look="plagat"] .tab.is-active, html[data-look="plagat"] .tab.is-active[data-tab="inbox"] { color: var(--accent); }
+html[data-look="plagat"] .chip { border-radius: 999px; border: 1px solid #000; }
+html[data-look="plagat"] .all-clear { border-radius: 0; border: 0; border-top: 3px solid #000; padding-left: 0; }
+html[data-look="plagat"] .search { border-radius: 0; background: #f0f0f0; }
+html[data-look="plagat"] .input { border-radius: 0; border-bottom: 2px solid #000; }
+
+/* -------------------------------------------------------------------------
+   4. Pastel: mäkký a svetlý
+   ------------------------------------------------------------------------- */
+html[data-look="pastel"] {
+  color-scheme: light;
+  --bg: #eaf0ec; --glass: #fff; --glass-strong: #dde6e0; --glass-press: #cfdad3;
+  --hairline: rgba(31, 42, 36, .08);
+  --text: #1f2a24; --text-2: #5a6a61; --text-3: #94a39a;
+  --accent: #1f6f4a; --accent-press: #185a3c; --on-accent: #fff;
+  --pos: #1f6f4a; --link: #1f6f4a; --red: #c0392b; --orange: #b4600a;
+  --card-bg: #fff; --card-border: transparent; --card-shadow: 0 14px 34px rgba(31, 64, 48, .12);
+  --field: #eef3f0; --field-2: #dde6e0; --seg-active: #fff;
+  --track: rgba(31, 42, 36, .07); --track-2: rgba(31, 42, 36, .1);
+  --top-bg: #eaf0ec; --bar-bg: #fff; --bar-border: rgba(31, 42, 36, .08);
+  --sheet-bg: #f6f9f7; --sheet-border: transparent; --grab: rgba(31, 42, 36, .2); --scrim: rgba(31, 42, 36, .3);
+  --float-bg: #1f2a24; --float-shadow: 0 10px 24px rgba(31, 42, 36, .2); --float-text: #fff;
+  --chip-on-bg: #1f6f4a; --chip-on-text: #fff;
+  --soft-accent: rgba(31, 111, 74, .1); --soft-accent-border: rgba(31, 111, 74, .25);
+  --bar-out: #b9c6be; --code-bg: #eef3f0; --note-bg: #e2efe7; --query-bg: #dcebe2; --query-text: #1f6f4a;
+  --font: "Nunito", system-ui, sans-serif; --font-display: var(--font); --font-num: var(--font);
+  --r-sm: 12px; --r: 16px; --r-lg: 22px; --r-xl: 30px;
+  --status-band: #1f2a24;
+}
+html[data-look="pastel"] body { letter-spacing: 0; }
+html[data-look="pastel"] .topbar__title { font-weight: 800; letter-spacing: -0.02em; }
+html[data-look="pastel"] .glass { border: 0; }
+html[data-look="pastel"] .card { padding: 24px 20px 20px; }
+html[data-look="pastel"] .card__amount, html[data-look="pastel"] .dash-hero__value, html[data-look="pastel"] .hero__value { font-weight: 800; letter-spacing: -0.03em; }
+html[data-look="pastel"] .stack__ghost { background: #dfe8e2; border: 0; }
+html[data-look="pastel"] .list-row__icon, html[data-look="pastel"] .queue .list-row__icon {
+  width: 36px; height: 36px; border-radius: 50%; background: color-mix(in srgb, var(--c, #94a39a) 22%, #fff);
+}
+html[data-look="pastel"] .cat-btn { border: 0; border-radius: 16px; background: color-mix(in srgb, var(--c) 13%, #fff); color: var(--text); }
+html[data-look="pastel"] .cat-btn.is-selected { background: var(--c); color: #fff; }
+html[data-look="pastel"] .cat-btn.is-selected::before { background: #fff; }
+html[data-look="pastel"] .btn { border: 0; border-radius: 14px; background: #dde6e0; }
+html[data-look="pastel"] .btn--primary { background: var(--accent); }
+html[data-look="pastel"] .btn--approve { border-radius: 18px; }
+html[data-look="pastel"] .qa__icon { border: 0; border-radius: 50%; background: #fff; }
+html[data-look="pastel"] .chip { border: 0; background: #fff; }
+html[data-look="pastel"] .tabbar { border-top: 0; box-shadow: 0 -6px 20px rgba(31, 42, 36, .06); }
+html[data-look="pastel"] .meter { height: 10px; border-radius: 5px; }
+
+/* -------------------------------------------------------------------------
+   5. Zamat: privátne bankovníctvo, lesná zelená a mosadz
+   ------------------------------------------------------------------------- */
+html[data-look="zamat"] {
+  --bg: #0e2a22; --glass: #143529; --glass-strong: #1a4134; --glass-press: #215040;
+  --hairline: rgba(201, 162, 79, .22);
+  --text: #f2ecdd; --text-2: #bdb49c; --text-3: #7f8b79;
+  --accent: #c9a24f; --accent-press: #b08a3a; --on-accent: #0e2a22;
+  --pos: #a9d6b2; --link: #d9b868; --red: #e8806f;
+  --card-bg: #143529; --card-border: rgba(201, 162, 79, .4); --card-shadow: none;
+  --field: #1a4134; --field-2: #1a4134; --seg-active: #245244;
+  --track: rgba(242, 236, 221, .07); --track-2: rgba(242, 236, 221, .11);
+  --top-bg: #0e2a22; --bar-bg: #0b231c; --bar-border: rgba(201, 162, 79, .28);
+  --sheet-bg: #112f26; --sheet-border: rgba(201, 162, 79, .4); --grab: rgba(201, 162, 79, .5); --scrim: rgba(5, 18, 14, .6);
+  --float-bg: #1a4134; --float-shadow: 0 10px 26px rgba(0, 0, 0, .35); --float-text: #f2ecdd;
+  --chip-on-bg: #c9a24f; --chip-on-text: #0e2a22;
+  --soft-accent: rgba(201, 162, 79, .1); --soft-accent-border: rgba(201, 162, 79, .35);
+  --bar-out: rgba(242, 236, 221, .3); --code-bg: #1a4134; --note-bg: rgba(201, 162, 79, .1); --query-bg: rgba(201, 162, 79, .15); --query-text: #e2c47e;
+  --font: "Figtree", system-ui, sans-serif;
+  --font-display: "Fraunces", Georgia, serif; --font-num: "Fraunces", Georgia, serif;
+  --r-sm: 10px; --r: 12px; --r-lg: 14px; --r-xl: 18px;
+}
+html[data-look="zamat"] .topbar__title { font-size: 34px; font-weight: 600; letter-spacing: -0.01em; }
+html[data-look="zamat"] .card__amount { font-size: 50px; font-weight: 600; letter-spacing: -0.02em; }
+html[data-look="zamat"] .dash-hero__value, html[data-look="zamat"] .hero__value { font-size: 44px; font-weight: 600; letter-spacing: -0.02em; }
+html[data-look="zamat"] .tile__value, html[data-look="zamat"] .fact__value, html[data-look="zamat"] .acc-tile b { font-weight: 600; letter-spacing: -0.01em; }
+html[data-look="zamat"] .list-row__end, html[data-look="zamat"] .cat-row__val { font-weight: 500; }
+html[data-look="zamat"] .glass { border-color: var(--hairline); }
+html[data-look="zamat"] .stack__ghost { border-color: var(--hairline); background: transparent; }
+html[data-look="zamat"] .section-title { color: var(--accent); letter-spacing: .06em; }
+html[data-look="zamat"] .btn { background: transparent; border-color: var(--card-border); }
+html[data-look="zamat"] .btn--primary { background: var(--accent); }
+html[data-look="zamat"] .cat-btn { background: transparent; border-color: var(--hairline); }
+html[data-look="zamat"] .cat-btn.is-selected { border-color: var(--accent); background: rgba(201, 162, 79, .12); color: var(--text); }
+html[data-look="zamat"] .qa__icon { background: transparent; border-color: var(--card-border); }
+
+/* -------------------------------------------------------------------------
+   Plávajúci prepínač vzhľadov (na porovnanie)
+   ------------------------------------------------------------------------- */
+.look-switch {
+  position: fixed; left: 50%; bottom: calc(var(--tabbar-h) + 10px); z-index: 40;
+  display: flex; align-items: center; gap: 2px; padding: 4px;
+  transform: translateX(-50%);
+  border-radius: 999px; background: var(--float-bg); color: var(--float-text, var(--text));
+  box-shadow: var(--float-shadow);
+  font-size: 14px; font-weight: 600; white-space: nowrap;
+}
+.look-switch button { height: 36px; min-width: 36px; padding: 0 8px; border-radius: 999px; color: inherit; display: grid; place-items: center; }
+.look-switch button:active { background: rgba(127, 127, 127, .25); }
+.look-switch__name { min-width: 118px; text-align: center; }
+.look-switch__name small { display: block; font-size: 11px; font-weight: 500; opacity: .65; }
+.look-switch svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+body.has-look-switch .toast { bottom: calc(var(--tabbar-h) + 66px); }
+body.has-look-switch .views { padding-bottom: calc(var(--tabbar-h) + 80px); }
+
+.look-list { display: grid; gap: 8px; }
+.look-option {
+  display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; align-items: center; width: 100%;
+  padding: 12px 14px; border-radius: var(--r); background: var(--field); text-align: left;
+}
+.look-option[aria-checked="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
+.look-option__swatch { grid-row: span 2; display: flex; width: 44px; height: 44px; border-radius: 10px; overflow: hidden; border: 1px solid var(--hairline); }
+.look-option__swatch i { flex: 1; }
+.look-option__name { font-weight: 600; }
+.look-option__desc { font-size: 13px; color: var(--text-2); }
+
+/* Opravy po kontrole snímok */
+html[data-look="blocek"] .cat-btn { font-size: 10px; letter-spacing: -0.04em; padding: 8px 0; }
+html[data-look="pastel"] .chip.is-active { background: var(--chip-on-bg); color: var(--chip-on-text); }
+html[data-look="pastel"] .card__footer .btn { background: transparent; }
+html[data-look="plagat"] .topbar__title { font-size: clamp(34px, 11vw, 50px); }
+html[data-look="plagat"] .topbar { align-items: center; }

@@ -1,7 +1,7 @@
 /* Service worker — offline app shell. Pri zmene súborov zvýš VERSION. */
-const VERSION = 'financie-v21';
+const VERSION = 'financie-v22';
 const SHELL = [
-  './', './index.html', './manifest.json', './css/app.css',
+  './', './index.html', './manifest.json', './css/app.css', './css/looks.css',
   './js/store.js', './js/parser.js', './js/export.js', './js/ui.js',
   './icons/icon.svg', './icons/icon-192.png', './icons/apple-touch-icon.png',
 ];
@@ -39,8 +39,8 @@ self.addEventListener('fetch', e => {
     }));
     return;
   }
-  // pdf.js z CDN: cache-first (aby PDF import fungoval aj offline po prvom použití)
-  if (url.hostname === 'cdnjs.cloudflare.com') {
+  // Knižnice z CDN a písma vzhľadov: cache-first (fungujú aj offline po prvom použití)
+  if (url.hostname === 'cdnjs.cloudflare.com' || url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {
     e.respondWith(caches.open(VERSION).then(async cache => {
       const cached = await cache.match(req);
       if (cached) return cached;

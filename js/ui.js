@@ -55,7 +55,7 @@ const ui = {
   focusId: null,
 };
 
-const APP_VERSION = '21';
+const APP_VERSION = '22';
 
 const TITLES = { inbox: 'Schváliť', overview: 'Prehľad', tx: 'Transakcie' };
 
@@ -1228,6 +1228,7 @@ function openSettings() {
 
       <div class="section-title">Appka</div>
       <div class="glass list settings-group">
+        ${row('look', '🎨', 'Vzhľad', (LOOKS.find(l => l.id === (store.state.settings.look || '')) || LOOKS[0]).name)}
         <button type="button" class="list-row" role="switch" id="set-haptics" aria-checked="${store.state.settings.haptics !== false}">
           <span class="list-row__icon" style="--c:#8e8e93">📳</span>
           <span class="list-row__main"><span class="list-row__title">Haptická odozva</span><span class="list-row__sub">Jemné ťuknutia pri ovládaní (iPhone s iOS 18+, Android)</span></span>
@@ -1262,7 +1263,8 @@ function openSettings() {
         const b = e.target.closest('[data-action]');
         if (!b) return;
         const a = b.dataset.action;
-        if (a === 'gmail') openGmailSheet();
+        if (a === 'look') openLookSheet();
+        else if (a === 'gmail') openGmailSheet();
         else if (a === 'budget') openBudgetSheet();
         else if (a === 'accounts') openAccountsSheet();
         else if (a === 'import') { close(); $('#file-input').click(); }
@@ -1901,6 +1903,113 @@ function openGmailSheet() {
 }
 
 /* =========================================================================
+ *  Vzhľady (prepínač na porovnanie). Zoznam musí sedieť s LOOKS v index.html.
+ * ========================================================================= */
+const LOOKS = [
+  { id: '', name: 'Pôvodný', desc: 'Čierna OLED, sklenené karty, zelená', sw: ['#000', '#1c1c1e', '#30d158'] },
+  { id: 'blocek', name: 'Bloček', desc: 'Pokladničný bloček: papier, strojové písmo, prerušované čiary', sw: ['#e9eae6', '#fbfbf8', '#161616'], light: true,
+    font: 'IBM+Plex+Mono:wght@400;500;700' },
+  { id: 'tabula', name: 'Tabuľa', desc: 'Výsledková tabuľa: grafit, jantárová, veľké úzke číslice', sw: ['#1b1e21', '#2d3237', '#ffb020'],
+    font: 'Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600' },
+  { id: 'plagat', name: 'Plagát', desc: 'Švajčiarsky plagát: biela, čierne linky, červená', sw: ['#ffffff', '#000000', '#e2231a'], light: true,
+    font: 'Archivo:wght@400;600;800;900' },
+  { id: 'pastel', name: 'Pastel', desc: 'Mäkký a svetlý: mätová, biele zaoblené karty', sw: ['#eaf0ec', '#ffffff', '#1f6f4a'], light: true,
+    font: 'Nunito:wght@500;600;700;800' },
+  { id: 'zamat', name: 'Zamat', desc: 'Privátne bankovníctvo: lesná zelená, mosadz, pätkové číslice', sw: ['#0e2a22', '#1a4134', '#c9a24f'],
+    font: 'Fraunces:opsz,wght@9..144,500;9..144,600&family=Figtree:wght@400;500;600' },
+];
+const launchLook = document.documentElement.getAttribute('data-look') || '';
+
+function applyLook(id, { save = true } = {}) {
+  const look = LOOKS.find(l => l.id === id) || LOOKS[0];
+  const root = document.documentElement;
+  if (look.id) root.setAttribute('data-look', look.id); else root.removeAttribute('data-look');
+  let link = document.getElementById('look-font');
+  if (look.font) {
+    if (!link) { link = document.createElement('link'); link.rel = 'stylesheet'; link.id = 'look-font'; document.head.appendChild(link); }
+    const href = `https://fonts.googleapis.com/css2?family=${look.font}&display=swap`;
+    if (link.href !== href) link.href = href;
+  } else if (link) link.remove();
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', look.sw[0]);
+  if (save) store.setSetting('look', look.id);
+  renderLookSwitch();
+}
+
+/** Plávajúci prepínač: ‹ názov › a zavrieť. Ostáva, kým ho používateľ nezatvorí. */
+function renderLookSwitch() {
+  let el = document.getElementById('look-switch');
+  const show = store.state.settings.lookSwitch !== false;
+  document.body.classList.toggle('has-look-switch', show);
+  if (!show) { el?.remove(); return; }
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'look-switch';
+    el.className = 'look-switch';
+    el.setAttribute('role', 'group');
+    el.setAttribute('aria-label', 'Prepínač vzhľadu');
+    document.body.appendChild(el);
+    el.addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      const i = LOOKS.findIndex(l => l.id === (store.state.settings.look || ''));
+      if (b.dataset.step) applyLook(LOOKS[(i + Number(b.dataset.step) + LOOKS.length) % LOOKS.length].id);
+      else if (b.dataset.open) openLookSheet();
+      else if (b.dataset.close) { store.setSetting('lookSwitch', false); renderLookSwitch(); toast('Prepínač skrytý. Vzhľad zmeníš v nastaveniach.'); }
+    });
+  }
+  const i = Math.max(0, LOOKS.findIndex(l => l.id === (store.state.settings.look || '')));
+  el.innerHTML = `
+    <button data-step="-1" aria-label="Predchádzajúci vzhľad"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button>
+    <button data-open="1" class="look-switch__name">${esc(LOOKS[i].name)}<small>${i + 1} z ${LOOKS.length}</small></button>
+    <button data-step="1" aria-label="Ďalší vzhľad"><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
+    <button data-close="1" aria-label="Skryť prepínač"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>`;
+}
+
+function openLookSheet() {
+  const current = store.state.settings.look || '';
+  const statusNote = () => {
+    const a = LOOKS.find(l => l.id === launchLook), b = LOOKS.find(l => l.id === (store.state.settings.look || ''));
+    return (navigator.standalone && Boolean(a?.light) !== Boolean(b?.light))
+      ? '<p class="muted small" style="margin:12px 4px 0">Farba stavového riadka (hodiny, batéria) sa prispôsobí po zatvorení a otvorení appky.</p>' : '';
+  };
+  openSheet({
+    title: 'Vzhľad',
+    html: `
+      <div class="look-list" role="radiogroup" aria-label="Vzhľad appky">
+        ${LOOKS.map(l => `
+          <button type="button" class="look-option" role="radio" aria-checked="${l.id === current}" data-look-id="${l.id}">
+            <span class="look-option__swatch" aria-hidden="true">${l.sw.map(c => `<i style="background:${c}"></i>`).join('')}</span>
+            <span class="look-option__name">${esc(l.name)}</span>
+            <span class="look-option__desc">${esc(l.desc)}</span>
+          </button>`).join('')}
+      </div>
+      <button type="button" class="switch-row" role="switch" id="look-switch-toggle" aria-checked="${store.state.settings.lookSwitch !== false}" style="margin-top:14px">
+        <span class="switch-row__text"><span>Prepínač na porovnanie</span><span class="switch-row__sub">Šípky nad spodnou lištou na všetkých obrazovkách</span></span>
+        <span class="switch" aria-hidden="true"></span>
+      </button>
+      <div id="look-note">${statusNote()}</div>`,
+    onMount(sheet) {
+      sheet.addEventListener('click', e => {
+        const opt = e.target.closest('[data-look-id]');
+        if (opt) {
+          applyLook(opt.dataset.lookId);
+          $$('[data-look-id]', sheet).forEach(x => x.setAttribute('aria-checked', String(x === opt)));
+          $('#look-note', sheet).innerHTML = statusNote();
+          return;
+        }
+        const t = e.target.closest('#look-switch-toggle');
+        if (t) {
+          const on = t.getAttribute('aria-checked') !== 'true';
+          t.setAttribute('aria-checked', String(on));
+          store.setSetting('lookSwitch', on);
+          renderLookSwitch();
+        }
+      });
+    },
+  });
+}
+
+/* =========================================================================
  *  Toast
  * ========================================================================= */
 let toastTimer = null;
@@ -2054,6 +2163,7 @@ store.subscribe((_, reason) => {
 });
 
 bindEvents();
+applyLook(store.state.settings.look || '', { save: false });
 setTab('inbox');
 consumeLaunchURL();
 
